@@ -1,0 +1,132 @@
+import { GoogleGenAI } from "@google/genai";
+import { SLIP_CATEGORIES, type ParsedSlip } from "./types";
+
+const SLIP_PARSER_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"] as const;
+
+const SLIP_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    date: {
+      type: ["string", "null"],
+      description: "Transfer date in YYYY-MM-DD format (Gregorian calendar, convert Thai Buddhist year 25xx to 20xx if shown).",
+    },
+    time: {
+      type: ["string", "null"],
+      description: "Transfer time in HH:MM format (24-hour).",
+    },
+    amount: {
+      type: ["number", "null"],
+      description: "Transfer amount in THB as a number without currency symbol or commas.",
+    },
+    sender_name: {
+      type: ["string", "null"],
+      description: "Exact sender name shown on the slip.",
+    },
+    sender_bank: {
+      type: ["string", "null"],
+      description: "Sender bank name or abbreviation (e.g. KBANK, SCB, BBL, KTB, BAY, PromptPay).",
+    },
+    receiver_name: {
+      type: ["string", "null"],
+      description: "Exact receiver/recipient name shown on the slip.",
+    },
+    receiver_account: {
+      type: ["string", "null"],
+      description: "Masked or visible receiver account number or PromptPay ID exactly as shown on the slip.",
+    },
+    receiver_bank: {
+      type: ["string", "null"],
+      description: "Receiver bank name or PromptPay.",
+    },
+    memo: {
+      type: ["string", "null"],
+      description: "Transfer memo / note on the slip if present.",
+    },
+    suggested_category: {
+      type: "string",
+      enum: [...SLIP_CATEGORIES],
+      description: "Best matching expense/transfer category in Thai.",
+    },
+    confidence_note: {
+      type: ["string", "null"],
+      description: "Short note in Thai if any field was blurry, missing, or inferred from caption.",
+    },
+  },
+  required: [
+    "date",
+    "time",
+    "amount",
+    "sender_name",
+    "sender_bank",
+    "receiver_name",
+    "receiver_account",
+    "receiver_bank",
+    "memo",
+    "suggested_category",
+    "confidence_note",
+  ],
+  additionalProperties: false,
+} as const;
+
+const SYSTEM_INSTRUCTION = `You are a precise Thai bank transfer slip parser for a personal accounting assistant named "Oh My Cost".
+Extract the transaction details from the uploaded Thai bank / PromptPay / e-wallet slip image.
+Rules:
+- Convert Thai Buddhist Era years (e.g. 2569 -> 2026) into Gregorian YYYY-MM-DD.
+- Keep Thai/English names and masked account numbers accurate to what is visible on the slip.
+- If the user also provides a caption (e.g. "ค่าข้าว"), use it together with the receiver name and memo to choose the best suggested_category.
+- If the image is not a financial slip or is unreadable, set numeric/text fields to null and explain briefly in confidence_note.`;
+
+export async function parseSlipWithGemini(params: {
+  imageBase64: string;
+  mimeType: string;
+  caption?: string;
+}): Promise<ParsedSlip> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในไฟล์ .env.local");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  const promptText = params.caption?.trim()
+    ? `อ่านข้อมูลจากสลิปโอนเงินนี้ให้หน่อย แคปชั่นที่แนบมาคือ: "${params.caption.trim()}"`
+    : "อ่านข้อมูลจากสลิปโอนเงินนี้และจัดหมวดหมู่ให้หน่อย";
+
+  let lastError: unknown;
+
+  for (const model of SLIP_PARSER_MODELS) {
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        system_instruction: SYSTEM_INSTRUCTION,
+        store: false,
+        input: [
+          { type: "text", text: promptText },
+          {
+            type: "image",
+            data: params.imageBase64,
+            mime_type: params.mimeType,
+          },
+        ],
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: SLIP_RESPONSE_SCHEMA,
+        },
+      });
+
+      const rawText = interaction.output_text;
+      if (!rawText) {
+        throw new Error("Gemini ไม่ได้ส่งข้อมูล JSON กลับมา");
+      }
+
+      return JSON.parse(rawText) as ParsedSlip;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("ไม่สามารถเชื่อมต่อ Gemini API ได้ในขณะนี้");
+}
