@@ -7,6 +7,7 @@ import {
   useState,
   type ClipboardEvent,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
   Camera,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   HeartPulse,
   Image as ImageIcon,
   Loader2,
+  LogOut,
   Popcorn,
   Receipt,
   RefreshCw,
@@ -116,7 +118,8 @@ function getCategoryStyle(category: string) {
   }
 }
 
-export function Dashboard() {
+export function Dashboard({ authEnabled = false }: { authEnabled?: boolean }) {
+  const router = useRouter();
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
   const [summary, setSummary] = useState<DashboardSummary>(EMPTY_SUMMARY);
   const [accounts, setAccounts] = useState<MyAccountRow[]>([]);
@@ -600,6 +603,22 @@ export function Dashboard() {
               <Camera className="h-4 w-4 text-lime-400" />
               สแกนสลิป
             </button>
+
+            {authEnabled && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch("/api/auth/logout", { method: "POST" });
+                  router.push("/login");
+                  router.refresh();
+                }}
+                title="ออกจากระบบ"
+                aria-label="ออกจากระบบ"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>

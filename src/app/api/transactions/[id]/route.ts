@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireDashboardAuth } from "@/lib/auth";
 import { deleteSlipImage, getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { TransactionType } from "@/lib/types";
 
@@ -7,6 +8,9 @@ interface RouteContext {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const { id } = await context.params;
     const body = (await request.json()) as {
@@ -59,6 +63,9 @@ export async function PATCH(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const { id } = await context.params;
     const supabase = getSupabaseAdmin();

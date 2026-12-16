@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireDashboardAuth } from "@/lib/auth";
 import {
   ALLOWED_SLIP_MIME_TYPES,
   computeTransactionSummary,
@@ -9,6 +10,9 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { TransactionRow } from "@/lib/types";
 
 export async function GET() {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
@@ -38,6 +42,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const formData = await request.formData();
     const fileEntry = formData.get("file");

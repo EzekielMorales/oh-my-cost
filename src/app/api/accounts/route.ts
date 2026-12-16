@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
+import { requireDashboardAuth } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET() {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
@@ -22,6 +26,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const body = (await request.json()) as {
       label?: string;
@@ -61,6 +68,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const unauthorized = await requireDashboardAuth();
+  if (unauthorized) return unauthorized;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
