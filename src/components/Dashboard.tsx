@@ -32,6 +32,7 @@ import {
   type TransactionType,
 } from "@/lib/types";
 import { AccountsModal } from "./AccountsModal";
+import { DateFilterBar } from "./DateFilterBar";
 import {
   DoodleBankBuildingIcon,
   DoodleClockIcon,
@@ -61,6 +62,28 @@ function formatBaht(amount: number | null | undefined): string {
     style: "currency",
     currency: "THB",
   }).format(amount);
+}
+
+function getTransactionDateParts(tx: TransactionRow): {
+  year: string;
+  month: string;
+  day: string;
+} {
+  const raw = (tx.tx_date || tx.created_at || "").slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!match) {
+    return { year: "", month: "", day: "" };
+  }
+  return { year: match[1], month: match[2], day: match[3] };
+}
+
+function getTodayParts(): { year: string; month: string; day: string } {
+  const now = new Date();
+  return {
+    year: String(now.getFullYear()),
+    month: String(now.getMonth() + 1).padStart(2, "0"),
+    day: String(now.getDate()).padStart(2, "0"),
+  };
 }
 
 function getCategoryStyle(category: string) {
@@ -93,6 +116,9 @@ export function Dashboard() {
   const [dbError, setDbError] = useState<string | null>(null);
 
   // Filters
+  const [yearFilter, setYearFilter] = useState<string>("all");
+  const [monthFilter, setMonthFilter] = useState<string>("all");
+  const [dayFilter, setDayFilter] = useState<string>("all");
   const [filter, setFilter] = useState<FilterType>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -331,9 +357,70 @@ export function Dashboard() {
     }
   }
 
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    for (const tx of transactions) {
+      const { year } = getTransactionDateParts(tx);
+      if (year) years.add(year);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [transactions]);
+
+  const hasDateFilter =
+    yearFilter !== "all" || monthFilter !== "all" || dayFilter !== "all";
+
+  function handleSelectToday() {
+    const today = getTodayParts();
+    setYearFilter(today.year);
+    setMonthFilter(today.month);
+    setDayFilter(today.day);
+  }
+
+  function handleClearDateFilter() {
+    setYearFilter("all");
+    setMonthFilter("all");
+    setDayFilter("all");
+  }
+
+  const dateScopedTransactions = useMemo(() => {
+    if (!hasDateFilter) return transactions;
+    return transactions.filter((tx) => {
+      const parts = getTransactionDateParts(tx);
+      if (yearFilter !== "all" && parts.year !== yearFilter) return false;
+      if (monthFilter !== "all" && parts.month !== monthFilter) return false;
+      if (dayFilter !== "all" && parts.day !== dayFilter) return false;
+      return true;
+    });
+  }, [transactions, hasDateFilter, yearFilter, monthFilter, dayFilter]);
+
+  const displaySummary = useMemo<DashboardSummary>(() => {
+    if (!hasDateFilter) return summary;
+    let totalDeposit = 0;
+    let totalExpense = 0;
+    let depositCount = 0;
+    let expenseCount = 0;
+    for (const tx of dateScopedTransactions) {
+      const amount = Number(tx.amount) || 0;
+      if (tx.transaction_type === "deposit_to_me") {
+        totalDeposit += amount;
+        depositCount += 1;
+      } else {
+        totalExpense += amount;
+        expenseCount += 1;
+      }
+    }
+    return {
+      totalDeposit,
+      totalExpense,
+      netBalance: totalDeposit - totalExpense,
+      depositCount,
+      expenseCount,
+    };
+  }, [hasDateFilter, dateScopedTransactions, summary]);
+
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return transactions.filter((tx) => {
+    return dateScopedTransactions.filter((tx) => {
       if (filter !== "all" && tx.transaction_type !== filter) return false;
       if (categoryFilter !== "all" && tx.category !== categoryFilter) {
         return false;
@@ -354,11 +441,13 @@ export function Dashboard() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [transactions, filter, categoryFilter, searchQuery]);
+  }, [dateScopedTransactions, filter, categoryFilter, searchQuery]);
 
-  const totalFlow = summary.totalDeposit + summary.totalExpense;
+  const totalFlow = displaySummary.totalDeposit + displaySummary.totalExpense;
   const depositPercent =
-    totalFlow > 0 ? Math.round((summary.totalDeposit / totalFlow) * 100) : 50;
+    totalFlow > 0
+      ? Math.round((displaySummary.totalDeposit / totalFlow) * 100)
+      : 50;
 
   return (
     <div
@@ -444,20 +533,34 @@ export function Dashboard() {
       </header>
 
       <main className="relative z-10 mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-7">
-        {/* Hero Tagline */}
-        <section className="mb-5 sm:mb-7">
-          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl">
-            <span>จัดการรายรับ-รายจ่าย</span>
-            <MascotIcon className="inline h-7 w-7 sm:h-8 sm:w-8" />
-            <span>ในไม่กี่วินาที</span>
-          </h1>
-          <p className="mt-1 text-xs text-zinc-500 sm:text-sm">
-            อัปโหลดสลิปผ่านเว็บหรือส่งเข้าแชท LINE — ระบบอ่านยอดและแยก{" "}
-            <span className="font-semibold text-emerald-600">เงินฝากคุณ</span>{" "}
-            กับ{" "}
-            <span className="font-semibold text-amber-600">รายจ่ายเพื่อน</span>{" "}
-            ให้อัตโนมัติ
-          </p>
+        {/* Hero Tagline + Date Filter (Year / Month / Day) */}
+        <section className="mb-5 flex flex-col gap-3 sm:mb-7 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl">
+              <span>จัดการรายรับ-รายจ่าย</span>
+              <MascotIcon className="inline h-7 w-7 sm:h-8 sm:w-8" />
+              <span>ในไม่กี่วินาที</span>
+            </h1>
+            <p className="mt-1 text-xs text-zinc-500 sm:text-sm">
+              อัปโหลดสลิปผ่านเว็บหรือส่งเข้าแชท LINE — ระบบอ่านยอดและแยก{" "}
+              <span className="font-semibold text-emerald-600">เงินฝากคุณ</span>{" "}
+              กับ{" "}
+              <span className="font-semibold text-amber-600">รายจ่ายเพื่อน</span>{" "}
+              ให้อัตโนมัติ
+            </p>
+          </div>
+
+          <DateFilterBar
+            yearFilter={yearFilter}
+            monthFilter={monthFilter}
+            dayFilter={dayFilter}
+            availableYears={availableYears}
+            onYearChange={setYearFilter}
+            onMonthChange={setMonthFilter}
+            onDayChange={setDayFilter}
+            onSelectToday={handleSelectToday}
+            onClear={handleClearDateFilter}
+          />
         </section>
 
         {/* DB Setup Notice */}
@@ -499,10 +602,10 @@ export function Dashboard() {
             </div>
             <div
               className={`mt-2 text-2xl font-bold tracking-tight sm:text-3xl ${
-                summary.netBalance >= 0 ? "text-zinc-950" : "text-rose-600"
+                displaySummary.netBalance >= 0 ? "text-zinc-950" : "text-rose-600"
               }`}
             >
-              {formatBaht(summary.netBalance)}
+              {formatBaht(displaySummary.netBalance)}
             </div>
             {/* Ratio Bar */}
             <div className="mt-3">
@@ -517,7 +620,7 @@ export function Dashboard() {
                 />
               </div>
               <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-500">
-                <span>รวมทั้งหมด {transactions.length} รายการ</span>
+                <span>รวมทั้งหมด {dateScopedTransactions.length} รายการ</span>
                 <span>
                   ฝาก {depositPercent}% · จ่าย {100 - depositPercent}%
                 </span>
@@ -545,10 +648,10 @@ export function Dashboard() {
                 <DoodleMoneyStackIcon className="h-8 w-8 sm:h-9 sm:w-9" />
               </div>
               <div className="mt-2 truncate text-lg font-bold tracking-tight text-emerald-700 sm:text-3xl">
-                {formatBaht(summary.totalDeposit)}
+                {formatBaht(displaySummary.totalDeposit)}
               </div>
               <p className="mt-1 text-[11px] font-medium text-emerald-700/75 sm:text-xs">
-                {summary.depositCount} รายการ
+                {displaySummary.depositCount} รายการ
               </p>
             </div>
 
@@ -570,10 +673,10 @@ export function Dashboard() {
                 <DoodleDrawerIcon className="h-8 w-8 sm:h-9 sm:w-9" />
               </div>
               <div className="mt-2 truncate text-lg font-bold tracking-tight text-amber-700 sm:text-3xl">
-                {formatBaht(summary.totalExpense)}
+                {formatBaht(displaySummary.totalExpense)}
               </div>
               <p className="mt-1 text-[11px] font-medium text-amber-700/75 sm:text-xs">
-                {summary.expenseCount} รายการ
+                {displaySummary.expenseCount} รายการ
               </p>
             </div>
           </div>
@@ -612,9 +715,13 @@ export function Dashboard() {
                 <div className="flex w-full rounded-2xl bg-zinc-100 p-1 sm:w-auto">
                   {(
                     [
-                      ["all", "ทั้งหมด", transactions.length],
-                      ["deposit_to_me", "เงินฝากคุณ", summary.depositCount],
-                      ["friend_expense", "รายจ่ายเพื่อน", summary.expenseCount],
+                      ["all", "ทั้งหมด", dateScopedTransactions.length],
+                      ["deposit_to_me", "เงินฝากคุณ", displaySummary.depositCount],
+                      [
+                        "friend_expense",
+                        "รายจ่ายเพื่อน",
+                        displaySummary.expenseCount,
+                      ],
                     ] as const
                   ).map(([key, label, count]) => (
                     <button
