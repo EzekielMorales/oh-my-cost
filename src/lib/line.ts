@@ -152,6 +152,25 @@ function formatBaht(amount: number): string {
   }).format(amount);
 }
 
+function getPublicBaseUrl(): string | null {
+  const candidates = [
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : null,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  ];
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const trimmed = raw.trim().replace(/\/+$/, "");
+    if (trimmed.startsWith("https://")) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function makeDetailRow(label: string, value: string): Record<string, unknown> {
   return {
     type: "box",
@@ -183,9 +202,13 @@ export function buildSlipFlexMessage(
   classificationLabel: string,
 ): LineMessage {
   const isDeposit = tx.transaction_type === "deposit_to_me";
-  const accentColor = isDeposit ? "#059669" : "#D97706";
-  const badgeEmoji = isDeposit ? "💰" : "💸";
-  const amountFormatted = `฿${formatBaht(tx.amount)}`;
+  const badgeBgColor = isDeposit ? "#22C55E" : "#EF4444";
+  const badgeText = isDeposit
+    ? `↑ ${classificationLabel}`
+    : `↓ ${classificationLabel}`;
+  const amountColor = isDeposit ? "#16A34A" : "#DC2626";
+  const sign = isDeposit ? "+" : "-";
+  const amountText = `${sign}${formatBaht(tx.amount)} THB`;
 
   const dateTimeText =
     [tx.tx_date, tx.tx_time].filter(Boolean).join(" ") || "ไม่ระบุวันเวลา";
@@ -202,72 +225,183 @@ export function buildSlipFlexMessage(
       .filter(Boolean)
       .join(" ") || "-";
 
-  const detailRows: Record<string, unknown>[] = [
-    makeDetailRow("หมวดหมู่", tx.category),
+  const primaryRows: Record<string, unknown>[] = [
     makeDetailRow("วันเวลา", dateTimeText),
+    makeDetailRow("หมวดหมู่", tx.category),
     makeDetailRow("ผู้โอน", senderText),
     makeDetailRow("ผู้รับ", receiverText),
   ];
 
+  const secondaryRows: Record<string, unknown>[] = [];
   if (tx.matched_by) {
-    detailRows.push(makeDetailRow("จับคู่", tx.matched_by));
+    secondaryRows.push(makeDetailRow("จับคู่", tx.matched_by));
   }
   if (tx.memo) {
-    detailRows.push(makeDetailRow("บันทึก", tx.memo));
+    secondaryRows.push(makeDetailRow("โน้ต", tx.memo));
   }
   if (tx.confidence_note) {
-    detailRows.push(makeDetailRow("หมายเหตุ", tx.confidence_note));
+    secondaryRows.push(makeDetailRow("หมายเหตุ", tx.confidence_note));
   }
+
+  const bodyContents: Record<string, unknown>[] = [
+    {
+      type: "text",
+      text: amountText,
+      color: amountColor,
+      size: "xxl",
+      weight: "bold",
+    },
+    {
+      type: "separator",
+      color: "#E2E8F0",
+    },
+    {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      contents: primaryRows,
+    },
+  ];
+
+  if (secondaryRows.length > 0) {
+    bodyContents.push(
+      {
+        type: "separator",
+        color: "#E2E8F0",
+      },
+      {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: secondaryRows,
+      },
+    );
+  }
+
+  const baseUrl = getPublicBaseUrl();
+  const headerContents: Record<string, unknown>[] = [
+    {
+      type: "box",
+      layout: "horizontal",
+      alignItems: "center",
+      spacing: "sm",
+      flex: 1,
+      contents: [
+        {
+          type: "text",
+          text: "✅ บันทึกสำเร็จ",
+          color: "#111827",
+          size: "md",
+          weight: "bold",
+          flex: 0,
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          backgroundColor: badgeBgColor,
+          cornerRadius: "99px",
+          paddingStart: "10px",
+          paddingEnd: "10px",
+          paddingTop: "3px",
+          paddingBottom: "3px",
+          flex: 0,
+          contents: [
+            {
+              type: "text",
+              text: badgeText,
+              color: "#FFFFFF",
+              size: "xxs",
+              weight: "bold",
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  if (baseUrl) {
+    headerContents.push({
+      type: "image",
+      url: `${baseUrl}/images/mascot.png`,
+      size: "xxs",
+      aspectMode: "fit",
+      flex: 0,
+    });
+  }
+
+  const footerContents: Record<string, unknown>[] = [];
+  if (tx.slip_image_url && tx.slip_image_url.startsWith("https://")) {
+    footerContents.push({
+      type: "button",
+      style: "link",
+      height: "sm",
+      color: "#1E3A8A",
+      action: {
+        type: "uri",
+        label: "📄 ดูรูปสลิป",
+        uri: tx.slip_image_url,
+      },
+    });
+  }
+
+  if (baseUrl) {
+    if (footerContents.length > 0) {
+      footerContents.push({ type: "separator", color: "#E2E8F0" });
+    }
+    footerContents.push({
+      type: "button",
+      style: "link",
+      height: "sm",
+      color: "#0F172A",
+      action: {
+        type: "uri",
+        label: "📊 เปิด Dashboard",
+        uri: baseUrl,
+      },
+    });
+  }
+
+  footerContents.push({
+    type: "text",
+    text: "Oh My Cost · AI Slip Tracker",
+    size: "xxs",
+    color: "#94A3B8",
+    align: "center",
+    margin: footerContents.length > 0 ? "xs" : "none",
+  });
 
   return {
     type: "flex",
-    altText: `${badgeEmoji} ${classificationLabel} ${amountFormatted} (${tx.category})`,
+    altText: `✅ ${classificationLabel} ${amountText} (${tx.category})`,
     contents: {
       type: "bubble",
-      size: "kilo",
+      size: "mega",
       header: {
         type: "box",
-        layout: "vertical",
-        backgroundColor: accentColor,
+        layout: "horizontal",
+        alignItems: "center",
+        backgroundColor: "#E9FBE5",
         paddingAll: "14px",
-        contents: [
-          {
-            type: "text",
-            text: `${badgeEmoji} ${classificationLabel}`,
-            color: "#FFFFFF",
-            size: "xs",
-            weight: "bold",
-          },
-          {
-            type: "text",
-            text: amountFormatted,
-            color: "#FFFFFF",
-            size: "xxl",
-            weight: "bold",
-            margin: "xs",
-          },
-        ],
+        contents: headerContents,
       },
       body: {
         type: "box",
         layout: "vertical",
-        spacing: "sm",
-        paddingAll: "14px",
-        contents: detailRows,
+        backgroundColor: "#FFFFFF",
+        spacing: "md",
+        paddingAll: "16px",
+        contents: bodyContents,
       },
       footer: {
         type: "box",
         layout: "vertical",
-        paddingAll: "10px",
-        contents: [
-          {
-            type: "text",
-            text: "บันทึกเข้าระบบแล้ว · Oh My Cost",
-            size: "xxs",
-            color: "#94A3B8",
-            align: "center",
-          },
-        ],
+        backgroundColor: "#FFFFFF",
+        spacing: "xs",
+        paddingTop: "4px",
+        paddingBottom: "12px",
+        paddingStart: "12px",
+        paddingEnd: "12px",
+        contents: footerContents,
       },
     },
   };

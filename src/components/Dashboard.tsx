@@ -3,27 +3,26 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
-  type ChangeEvent,
   type ClipboardEvent,
-  type DragEvent,
-  type FormEvent,
 } from "react";
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Building2,
-  Eye,
-  ImagePlus,
+  Camera,
+  ChevronRight,
+  HeartPulse,
+  Image as ImageIcon,
   Loader2,
-  Plus,
+  Popcorn,
   Receipt,
   RefreshCw,
-  Settings2,
-  Sparkles,
-  Trash2,
+  Search,
+  ShoppingBag,
+  Train,
+  Utensils,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import {
   SLIP_CATEGORIES,
@@ -32,6 +31,17 @@ import {
   type TransactionRow,
   type TransactionType,
 } from "@/lib/types";
+import { AccountsModal } from "./AccountsModal";
+import {
+  DoodleBankBuildingIcon,
+  DoodleClockIcon,
+  DoodleDrawerIcon,
+  DoodleMoneyStackIcon,
+  DoodleReceiptIcon,
+} from "./DoodleIcons";
+import { MascotIcon } from "./PaypersMascot";
+import { SlipUploadPanel } from "./SlipUploadPanel";
+import { TransactionDetailModal } from "./TransactionDetailModal";
 
 type FilterType = "all" | TransactionType;
 
@@ -53,6 +63,27 @@ function formatBaht(amount: number | null | undefined): string {
   }).format(amount);
 }
 
+function getCategoryStyle(category: string) {
+  switch (category) {
+    case "อาหารและเครื่องดื่ม":
+      return { Icon: Utensils, bg: "bg-orange-100 text-orange-600" };
+    case "ช้อปปิ้ง":
+      return { Icon: ShoppingBag, bg: "bg-pink-100 text-pink-600" };
+    case "เดินทาง":
+      return { Icon: Train, bg: "bg-sky-100 text-sky-600" };
+    case "บิลและสาธารณูปโภค":
+      return { Icon: Zap, bg: "bg-yellow-100 text-yellow-700" };
+    case "โอนเงิน / ฝากเงิน":
+      return { Icon: Wallet, bg: "bg-emerald-100 text-emerald-600" };
+    case "บันเทิง":
+      return { Icon: Popcorn, bg: "bg-violet-100 text-violet-600" };
+    case "สุขภาพ":
+      return { Icon: HeartPulse, bg: "bg-rose-100 text-rose-600" };
+    default:
+      return { Icon: Receipt, bg: "bg-zinc-100 text-zinc-600" };
+  }
+}
+
 export function Dashboard() {
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
   const [summary, setSummary] = useState<DashboardSummary>(EMPTY_SUMMARY);
@@ -60,7 +91,11 @@ export function Dashboard() {
 
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
+
+  // Filters
   const [filter, setFilter] = useState<FilterType>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Upload state
   const [file, setFile] = useState<File | null>(null);
@@ -68,16 +103,10 @@ export function Dashboard() {
   const [caption, setCaption] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [showMobileUpload, setShowMobileUpload] = useState(false);
 
-  // Account settings state
+  // Modals
   const [showAccounts, setShowAccounts] = useState(false);
-  const [newLabel, setNewLabel] = useState("บัญชีหลัก");
-  const [newName, setNewName] = useState("");
-  const [newSuffix, setNewSuffix] = useState("");
-  const [isSavingAccount, setIsSavingAccount] = useState(false);
-
-  // Slip preview modal
   const [selectedTx, setSelectedTx] = useState<TransactionRow | null>(null);
 
   const fetchAll = useCallback(async () => {
@@ -106,9 +135,13 @@ export function Dashboard() {
         throw new Error(accJson.error || "ไม่สามารถโหลดบัญชีได้");
       }
 
-      setTransactions(txJson.transactions ?? []);
+      const nextTransactions = txJson.transactions ?? [];
+      setTransactions(nextTransactions);
       setSummary(txJson.summary ?? EMPTY_SUMMARY);
       setAccounts(accJson.accounts ?? []);
+      setSelectedTx((prev) =>
+        prev ? nextTransactions.find((t) => t.id === prev.id) ?? null : null,
+      );
     } catch (err) {
       setDbError(
         err instanceof Error ? err.message : "เชื่อมต่อฐานข้อมูลไม่สำเร็จ",
@@ -190,17 +223,6 @@ export function Dashboard() {
     setPreviewUrl(URL.createObjectURL(nextFile));
   }
 
-  function onFileInputChange(e: ChangeEvent<HTMLInputElement>) {
-    handleSelectFile(e.target.files?.[0] ?? null);
-  }
-
-  function onDrop(e: DragEvent<HTMLLabelElement>) {
-    e.preventDefault();
-    setIsDragging(false);
-    const dropped = e.dataTransfer.files?.[0] ?? null;
-    if (dropped) handleSelectFile(dropped);
-  }
-
   function onPaste(e: ClipboardEvent<HTMLDivElement>) {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -245,8 +267,9 @@ export function Dashboard() {
 
       handleSelectFile(null);
       setCaption("");
-      setSelectedTx(data.transaction);
+      setShowMobileUpload(false);
       await fetchAll();
+      setSelectedTx(data.transaction);
     } catch (err) {
       setUploadError(
         err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการอัปโหลด",
@@ -258,57 +281,45 @@ export function Dashboard() {
 
   async function handleUpdateTransaction(
     id: string,
-    updates: { category?: string; transaction_type?: TransactionType },
+    updates: {
+      category?: string;
+      transaction_type?: TransactionType;
+      memo?: string | null;
+    },
   ) {
-    try {
-      const res = await fetch(`/api/transactions/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updates),
-      });
-      if (!res.ok) return;
-      await fetchAll();
-    } catch {
-      // Ignore transient UI update errors
-    }
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) return;
+    await fetchAll();
   }
 
   async function handleDeleteTransaction(id: string) {
-    try {
-      const res = await fetch(`/api/transactions/${id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) return;
-      if (selectedTx?.id === id) setSelectedTx(null);
-      await fetchAll();
-    } catch {
-      // Ignore transient delete errors
-    }
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) return;
+    if (selectedTx?.id === id) setSelectedTx(null);
+    await fetchAll();
   }
 
-  async function handleAddAccount(e: FormEvent) {
-    e.preventDefault();
-    if (!newName.trim()) return;
-
-    setIsSavingAccount(true);
-    try {
-      const res = await fetch("/api/accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          label: newLabel.trim() || "บัญชี",
-          account_name: newName.trim(),
-          account_suffix: newSuffix.trim(),
-        }),
-      });
-      if (res.ok) {
-        setNewName("");
-        setNewSuffix("");
-        await fetchAll();
-      }
-    } finally {
-      setIsSavingAccount(false);
+  async function handleAddAccount(payload: {
+    label: string;
+    account_name: string;
+    account_suffix: string;
+  }) {
+    const res = await fetch("/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      await fetchAll();
+      return true;
     }
+    return false;
   }
 
   async function handleDeleteAccount(id: string) {
@@ -320,563 +331,518 @@ export function Dashboard() {
     }
   }
 
-  const filteredTransactions =
-    filter === "all"
-      ? transactions
-      : transactions.filter((tx) => tx.transaction_type === filter);
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      if (filter !== "all" && tx.transaction_type !== filter) return false;
+      if (categoryFilter !== "all" && tx.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        tx.sender_name,
+        tx.receiver_name,
+        tx.sender_bank,
+        tx.receiver_bank,
+        tx.receiver_account,
+        tx.caption,
+        tx.memo,
+        tx.category,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [transactions, filter, categoryFilter, searchQuery]);
+
+  const totalFlow = summary.totalDeposit + summary.totalExpense;
+  const depositPercent =
+    totalFlow > 0 ? Math.round((summary.totalDeposit / totalFlow) * 100) : 50;
 
   return (
     <div
       onPaste={onPaste}
-      className="min-h-screen bg-zinc-950 text-zinc-100 selection:bg-emerald-500/30"
+      className="relative min-h-screen bg-[#F8FAFC] pb-24 text-zinc-900 lg:pb-12"
     >
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {/* Header */}
-        <header className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Oh My Cost — Dashboard
+      {/* Floating Background Receipts */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/receipt-left.png"
+          alt=""
+          className="animate-float-slow absolute bottom-8 -left-14 w-44 opacity-35 sm:-left-8 sm:w-60 sm:opacity-65 xl:left-0 xl:w-72 xl:opacity-90"
+        />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/receipt-right.png"
+          alt=""
+          className="animate-float-slow-reverse absolute top-20 -right-12 w-44 opacity-35 sm:-right-6 sm:w-60 sm:opacity-65 xl:right-0 xl:w-72 xl:opacity-90"
+        />
+      </div>
+
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <MascotIcon className="h-9 w-9 shrink-0" />
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-lg font-bold tracking-tight text-zinc-950">
+                  Oh My Cost
+                </span>
+                <span className="rounded-full bg-lime-300/80 px-2 py-0.5 text-[10px] font-bold text-zinc-900">
+                  AI
+                </span>
+              </div>
+              <p className="hidden text-[11px] text-zinc-500 sm:block">
+                จัดการสลิปโอนเงิน &amp; แยกรายจ่ายอัตโนมัติ
+              </p>
             </div>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              บัญชีรับ-จ่ายจากสลิป
-            </h1>
-            <p className="mt-1 text-sm text-zinc-400">
-              อัปโหลดสลิปเพื่ออ่านด้วย Gemini, เก็บรูปลง Storage และสรุปยอด{" "}
-              <span className="text-emerald-400">เงินฝากคุณ</span> vs{" "}
-              <span className="text-amber-400">รายจ่ายเพื่อน</span>
-            </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void fetchAll()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800"
+              aria-label="รีเฟรชข้อมูล"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 hover:text-zinc-900"
             >
               <RefreshCw
                 className={`h-4 w-4 ${isLoadingData ? "animate-spin" : ""}`}
               />
-              รีเฟรช
             </button>
+
             <button
               type="button"
-              onClick={() => setShowAccounts((prev) => !prev)}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+              onClick={() => setShowAccounts(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-50 sm:px-3.5 sm:text-sm"
             >
-              <Settings2 className="h-4 w-4 text-zinc-400" />
-              บัญชีของคุณ ({accounts.length})
+              <DoodleBankBuildingIcon className="h-5 w-5" />
+              <span>บัญชี</span>
+              <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[11px] font-bold text-zinc-700">
+                {accounts.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById("desktop-upload-panel");
+                el?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }}
+              className="hidden h-9 items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-zinc-800 lg:inline-flex"
+            >
+              <Camera className="h-4 w-4 text-lime-400" />
+              สแกนสลิป
             </button>
           </div>
-        </header>
+        </div>
+      </header>
+
+      <main className="relative z-10 mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-7">
+        {/* Hero Tagline */}
+        <section className="mb-5 sm:mb-7">
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl">
+            <span>จัดการรายรับ-รายจ่าย</span>
+            <MascotIcon className="inline h-7 w-7 sm:h-8 sm:w-8" />
+            <span>ในไม่กี่วินาที</span>
+          </h1>
+          <p className="mt-1 text-xs text-zinc-500 sm:text-sm">
+            อัปโหลดสลิปผ่านเว็บหรือส่งเข้าแชท LINE — ระบบอ่านยอดและแยก{" "}
+            <span className="font-semibold text-emerald-600">เงินฝากคุณ</span>{" "}
+            กับ{" "}
+            <span className="font-semibold text-amber-600">รายจ่ายเพื่อน</span>{" "}
+            ให้อัตโนมัติ
+          </p>
+        </section>
 
         {/* DB Setup Notice */}
         {dbError && (
-          <div className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
-            <p className="font-semibold">
+          <div className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-bold">
               ยังเชื่อมต่อตารางใน Supabase ไม่สำเร็จ: {dbError}
             </p>
-            <p className="mt-1 text-xs text-amber-200/80">
+            <p className="mt-1 text-xs text-amber-800">
               ถ้านี่เป็นครั้งแรก กรุณาเปิด Supabase Dashboard →{" "}
-              <strong>SQL Editor</strong> แล้วนำโค้ดจากไฟล์{" "}
-              <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">
+              <strong>SQL Editor</strong> แล้วนำโค้ดจาก{" "}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-amber-900">
                 supabase/schema.sql
               </code>{" "}
-              ไปวางแล้วกด Run 1 ครั้ง จากนั้นกดปุ่ม &quot;รีเฟรช&quot; ด้านบนครับ
+              ไป Run 1 ครั้ง จากนั้นกดปุ่มรีเฟรชด้านบนครับ
             </p>
           </div>
         )}
 
-        {/* Account Settings Drawer */}
-        {showAccounts && (
-          <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5">
+        {/* Summary Bento Grid (Taped Notebook Paper Cards) */}
+        <section className="mt-2 mb-7 grid gap-4 pt-2 sm:gap-5 lg:grid-cols-3">
+          {/* Net Balance Card (Full width on mobile) */}
+          <div className="notebook-paper relative rounded-lg rounded-br-2xl border border-zinc-300/80 p-4 pt-5 pl-7 shadow-[0_2px_4px_rgba(15,23,42,0.04),0_10px_22px_-6px_rgba(15,23,42,0.08)] transition-transform duration-200 hover:rotate-0 sm:p-5 sm:pt-6 sm:pl-8 lg:-rotate-[0.9deg]">
+            {/* Torn Scotch Tape */}
+            <div
+              aria-hidden="true"
+              className="scotch-tape pointer-events-none absolute -top-3 left-1/2 h-6 w-20 -translate-x-1/2 -rotate-2 bg-sky-200/75 backdrop-blur-[1px]"
+            />
+            {/* Subtle folded corner */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0 bottom-0 h-4 w-4 rounded-tl-md border-t border-l border-zinc-300/70 bg-zinc-100/90 shadow-inner"
+            />
             <div className="flex items-center justify-between">
-              <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Building2 className="h-4 w-4 text-emerald-400" />
-                  บัญชีธนาคารของคุณ (my_accounts)
-                </h2>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  ถ้าสลิปโอนเข้าชื่อหรือเลขท้ายบัญชีในรายการนี้ ระบบจะจัดเป็น{" "}
-                  <span className="text-emerald-400">เงินฝากคุณ</span>{" "}
-                  อัตโนมัติ
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAccounts(false)}
-                className="text-zinc-500 hover:text-zinc-300"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-2">
-              {accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5 text-sm"
-                >
-                  <div>
-                    <span className="mr-2 rounded-md bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
-                      {acc.label}
-                    </span>
-                    <span className="font-medium text-white">
-                      {acc.account_name}
-                    </span>
-                    {acc.account_suffix && (
-                      <span className="ml-2 text-xs text-emerald-400">
-                        (เลขท้าย {acc.account_suffix})
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteAccount(acc.id)}
-                    className="text-zinc-500 hover:text-rose-400"
-                    title="ลบบัญชีนี้"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-              {accounts.length === 0 && (
-                <p className="text-xs text-zinc-500">
-                  ยังไม่มีบัญชีในฐานข้อมูล (ระบบจะใช้ค่าสำรองจาก .env.local)
-                </p>
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => void handleAddAccount(e)}
-              className="mt-4 grid gap-2.5 sm:grid-cols-4"
-            >
-              <input
-                type="text"
-                value={newLabel}
-                onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="ป้ายกำกับ (เช่น กสิกร)"
-                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder-zinc-600 focus:border-emerald-500 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="ชื่อบัญชี (ไทย / อังกฤษ)"
-                required
-                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder-zinc-600 focus:border-emerald-500 focus:outline-none sm:col-span-2"
-              />
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newSuffix}
-                  onChange={(e) => setNewSuffix(e.target.value)}
-                  placeholder="เลขท้าย 4 หลัก"
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder-zinc-600 focus:border-emerald-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingAccount}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3.5 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  <Plus className="h-4 w-4" />
-                  เพิ่ม
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
-
-        {/* Summary Cards */}
-        <section className="mb-8 grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-5">
-            <div className="flex items-center justify-between text-xs font-medium text-emerald-300">
-              <span>เงินฝากคุณทั้งหมด</span>
-              <ArrowDownLeft className="h-4 w-4" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-white">
-              {formatBaht(summary.totalDeposit)}
-            </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              {summary.depositCount} รายการ
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
-            <div className="flex items-center justify-between text-xs font-medium text-amber-300">
-              <span>รายจ่ายเพื่อนทั้งหมด</span>
-              <ArrowUpRight className="h-4 w-4" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-white">
-              {formatBaht(summary.totalExpense)}
-            </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              {summary.expenseCount} รายการ
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
-            <div className="flex items-center justify-between text-xs font-medium text-zinc-300">
-              <span>ยอดคงเหลือสุทธิ (ฝาก - จ่าย)</span>
-              <Wallet className="h-4 w-4 text-zinc-400" />
+              <span className="text-xs font-semibold text-zinc-600">
+                ยอดคงเหลือสุทธิ (ฝาก - จ่าย)
+              </span>
+              <DoodleReceiptIcon className="h-8 w-8" />
             </div>
             <div
-              className={`mt-2 text-2xl font-bold ${
-                summary.netBalance >= 0 ? "text-emerald-400" : "text-rose-400"
+              className={`mt-2 text-2xl font-bold tracking-tight sm:text-3xl ${
+                summary.netBalance >= 0 ? "text-zinc-950" : "text-rose-600"
               }`}
             >
               {formatBaht(summary.netBalance)}
             </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              รวมทั้งหมด {transactions.length} รายการ
-            </p>
+            {/* Ratio Bar */}
+            <div className="mt-3">
+              <div className="flex h-2 w-full overflow-hidden rounded-full bg-zinc-200/70">
+                <div
+                  className="bg-emerald-400 transition-all duration-500"
+                  style={{ width: `${depositPercent}%` }}
+                />
+                <div
+                  className="bg-amber-400 transition-all duration-500"
+                  style={{ width: `${100 - depositPercent}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-500">
+                <span>รวมทั้งหมด {transactions.length} รายการ</span>
+                <span>
+                  ฝาก {depositPercent}% · จ่าย {100 - depositPercent}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Deposit & Expense: 2 columns even on mobile */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:col-span-2">
+            <div className="notebook-paper-green relative rounded-lg rounded-br-2xl border border-emerald-300/80 p-4 pt-5 pl-6 shadow-[0_2px_4px_rgba(16,185,129,0.04),0_10px_22px_-6px_rgba(16,185,129,0.09)] transition-transform duration-200 hover:rotate-0 sm:p-5 sm:pt-6 sm:pl-8 lg:rotate-[0.8deg]">
+              {/* Torn Scotch Tape */}
+              <div
+                aria-hidden="true"
+                className="scotch-tape pointer-events-none absolute -top-3 left-1/2 h-6 w-16 -translate-x-1/2 rotate-2 bg-lime-200/80 backdrop-blur-[1px] sm:w-20"
+              />
+              {/* Subtle folded corner */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-0 bottom-0 h-4 w-4 rounded-tl-md border-t border-l border-emerald-300/70 bg-emerald-100/80 shadow-inner"
+              />
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-emerald-800">
+                  เงินฝากคุณ
+                </span>
+                <DoodleMoneyStackIcon className="h-8 w-8 sm:h-9 sm:w-9" />
+              </div>
+              <div className="mt-2 truncate text-lg font-bold tracking-tight text-emerald-700 sm:text-3xl">
+                {formatBaht(summary.totalDeposit)}
+              </div>
+              <p className="mt-1 text-[11px] font-medium text-emerald-700/75 sm:text-xs">
+                {summary.depositCount} รายการ
+              </p>
+            </div>
+
+            <div className="notebook-paper-amber relative rounded-lg rounded-br-2xl border border-amber-300/80 p-4 pt-5 pl-6 shadow-[0_2px_4px_rgba(245,158,11,0.04),0_10px_22px_-6px_rgba(245,158,11,0.09)] transition-transform duration-200 hover:rotate-0 sm:p-5 sm:pt-6 sm:pl-8 lg:-rotate-[0.7deg]">
+              {/* Torn Scotch Tape */}
+              <div
+                aria-hidden="true"
+                className="scotch-tape pointer-events-none absolute -top-3 left-1/2 h-6 w-16 -translate-x-1/2 -rotate-1 bg-amber-200/80 backdrop-blur-[1px] sm:w-20"
+              />
+              {/* Subtle folded corner */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-0 bottom-0 h-4 w-4 rounded-tl-md border-t border-l border-amber-300/70 bg-amber-100/80 shadow-inner"
+              />
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-amber-800">
+                  รายจ่ายเพื่อน
+                </span>
+                <DoodleDrawerIcon className="h-8 w-8 sm:h-9 sm:w-9" />
+              </div>
+              <div className="mt-2 truncate text-lg font-bold tracking-tight text-amber-700 sm:text-3xl">
+                {formatBaht(summary.totalExpense)}
+              </div>
+              <p className="mt-1 text-[11px] font-medium text-amber-700/75 sm:text-xs">
+                {summary.expenseCount} รายการ
+              </p>
+            </div>
           </div>
         </section>
 
-        {/* Main Content: Upload (Left) + Transactions Table (Right) */}
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Upload Panel */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 lg:col-span-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">
-                ส่งสลิปเข้าระบบ
-              </h2>
-              {file && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectFile(null)}
-                  className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-rose-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  ล้างรูป
-                </button>
-              )}
-            </div>
+        {/* Main Content Grid */}
+        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+          {/* Desktop Upload Panel */}
+          <aside
+            id="desktop-upload-panel"
+            className="hidden rounded-3xl border border-zinc-200/90 bg-white p-5 shadow-xs lg:sticky lg:top-20 lg:col-span-4 lg:block"
+          >
+            <SlipUploadPanel
+              file={file}
+              previewUrl={previewUrl}
+              caption={caption}
+              isUploading={isUploading}
+              uploadError={uploadError}
+              onSelectFile={handleSelectFile}
+              onCaptionChange={setCaption}
+              onSubmit={() => void handleUploadAndSave()}
+            />
+          </aside>
 
-            <label
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={onDrop}
-              className={`flex min-h-[220px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 transition ${
-                isDragging
-                  ? "border-emerald-400 bg-emerald-500/10"
-                  : "border-zinc-700 bg-zinc-950/60 hover:border-zinc-600"
-              }`}
-            >
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={onFileInputChange}
-                className="hidden"
-              />
-              {previewUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={previewUrl}
-                  alt="Slip preview"
-                  className="max-h-56 rounded-lg object-contain"
-                />
-              ) : (
-                <div className="text-center">
-                  <ImagePlus className="mx-auto h-9 w-9 text-zinc-500" />
-                  <p className="mt-2.5 text-xs font-medium text-zinc-200">
-                    คลิกเลือกไฟล์, ลากวาง, หรือ Ctrl+V
-                  </p>
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    PNG, JPG, WEBP (ไม่เกิน 10 MB)
-                  </p>
+          {/* Transactions Feed */}
+          <section className="rounded-3xl border border-zinc-200/90 bg-white p-4 shadow-xs sm:p-5 lg:col-span-8">
+            {/* Filter Header */}
+            <div className="mb-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900">
+                  <DoodleClockIcon className="h-6 w-6" />
+                  รายการสลิปล่าสุด
+                </h2>
+
+                {/* Segmented Pill Tabs */}
+                <div className="flex w-full rounded-2xl bg-zinc-100 p-1 sm:w-auto">
+                  {(
+                    [
+                      ["all", "ทั้งหมด", transactions.length],
+                      ["deposit_to_me", "เงินฝากคุณ", summary.depositCount],
+                      ["friend_expense", "รายจ่ายเพื่อน", summary.expenseCount],
+                    ] as const
+                  ).map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFilter(key)}
+                      className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition sm:flex-initial ${
+                        filter === key
+                          ? "bg-white text-zinc-950 shadow-xs"
+                          : "text-zinc-500 hover:text-zinc-800"
+                      }`}
+                    >
+                      {label} ({count})
+                    </button>
+                  ))}
                 </div>
-              )}
-            </label>
-
-            <div className="mt-3">
-              <input
-                type="text"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="แคปชั่นเพิ่มเติม เช่น ค่าข้าว, โอนฝากไว้..."
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder-zinc-600 focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="button"
-              disabled={!file || isUploading}
-              onClick={() => void handleUploadAndSave()}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isUploading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  กำลังอ่านและบันทึกสลิป...
-                </>
-              ) : (
-                <>
-                  <Receipt className="h-4 w-4" />
-                  อ่านสลิป &amp; บันทึกลงระบบ
-                </>
-              )}
-            </button>
-
-            {uploadError && (
-              <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
-                {uploadError}
               </div>
-            )}
-          </section>
 
-          {/* Transactions Table */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 lg:col-span-8">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-white">
-                รายการทั้งหมด
-              </h2>
+              {/* Search & Category Filter */}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ค้นหาชื่อผู้โอน, ผู้รับ, ธนาคาร, แคปชั่น..."
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/70 py-2 pr-8 pl-9 text-xs text-zinc-900 placeholder-zinc-400 transition focus:border-sky-400 focus:bg-white focus:outline-none sm:text-sm"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="ล้างคำค้นหา"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
 
-              <div className="flex rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-xs">
-                {(
-                  [
-                    ["all", "ทั้งหมด"],
-                    ["deposit_to_me", "เงินฝากคุณ"],
-                    ["friend_expense", "รายจ่ายเพื่อน"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setFilter(key)}
-                    className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                      filter === key
-                        ? "bg-zinc-800 text-white"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  aria-label="กรองตามหมวดหมู่"
+                  className="rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-xs font-medium text-zinc-700 focus:border-sky-400 focus:bg-white focus:outline-none sm:w-44 sm:text-sm"
+                >
+                  <option value="all">ทุกหมวดหมู่</option>
+                  {SLIP_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
+            {/* Transaction List */}
             {isLoadingData ? (
-              <div className="flex min-h-[260px] items-center justify-center text-sm text-zinc-500">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                กำลังโหลดรายการ...
+              <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm text-zinc-500">
+                <Loader2 className="h-6 w-6 animate-spin text-sky-500" />
+                <span>กำลังโหลดรายการสลิป...</span>
               </div>
             ) : filteredTransactions.length === 0 ? (
-              <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-zinc-800/80 bg-zinc-950/40 p-6 text-center text-zinc-500">
-                <Receipt className="h-9 w-9 text-zinc-700" />
-                <p className="mt-2.5 text-sm">ยังไม่มีรายการในหมวดนี้</p>
+              <div className="flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/50 p-6 text-center">
+                <MascotIcon className="h-14 w-14 opacity-80" />
+                <p className="mt-3 text-sm font-semibold text-zinc-700">
+                  ไม่พบรายการสลิปในหมวดนี้
+                </p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  ลองส่งสลิปใหม่ หรือเปลี่ยนตัวกรองด้านบนดูนะครับ
+                </p>
               </div>
             ) : (
               <div className="space-y-2.5">
                 {filteredTransactions.map((tx) => {
                   const isDeposit = tx.transaction_type === "deposit_to_me";
+                  const { Icon, bg } = getCategoryStyle(tx.category);
                   return (
-                    <div
+                    <button
                       key={tx.id}
-                      className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      type="button"
+                      onClick={() => setSelectedTx(tx)}
+                      className="group flex w-full items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3 text-left transition hover:border-sky-300 hover:bg-sky-50/20 active:scale-[0.995] sm:gap-3.5 sm:p-3.5"
                     >
+                      {/* Category Icon */}
+                      <div
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${bg}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </div>
+
+                      {/* Middle Info */}
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               isDeposit
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : "bg-amber-500/15 text-amber-300"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-amber-100 text-amber-700"
                             }`}
                           >
                             {isDeposit ? "เงินฝากคุณ" : "รายจ่ายเพื่อน"}
                           </span>
                           {tx.source === "line" && (
-                            <span className="inline-flex items-center rounded-full bg-green-500/15 px-2 py-0.5 text-[10px] font-semibold text-green-300">
+                            <span className="rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-bold text-green-700">
                               LINE
                             </span>
                           )}
-                          <span className="text-xs text-zinc-400">
-                            {tx.tx_date ?? "-"}{" "}
-                            {tx.tx_time ? `(${tx.tx_time})` : ""}
+                          <span className="text-[11px] text-zinc-400">
+                            {tx.tx_date ?? "-"}
+                            {tx.tx_time ? ` · ${tx.tx_time}` : ""}
                           </span>
-                          {tx.caption && (
-                            <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
-                              {tx.caption}
-                            </span>
-                          )}
                         </div>
 
-                        <p className="mt-1.5 truncate text-sm font-medium text-white">
+                        <p className="mt-1 truncate text-sm font-semibold text-zinc-900">
                           {tx.sender_name || "ไม่ทราบผู้โอน"} →{" "}
                           {tx.receiver_name || "ไม่ทราบผู้รับ"}
                         </p>
-                        <p className="truncate text-xs text-zinc-500">
-                          {[
-                            tx.receiver_bank,
-                            tx.receiver_account,
-                            tx.memo ? `โน้ต: ${tx.memo}` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ") || "-"}
-                        </p>
+
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+                          <span className="truncate">
+                            {[tx.receiver_bank, tx.category]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                          {(tx.caption || tx.memo) && (
+                            <span className="max-w-[180px] truncate rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-700">
+                              {tx.caption || tx.memo}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                        <span
-                          className={`mr-1 text-base font-bold ${
-                            isDeposit ? "text-emerald-400" : "text-amber-300"
-                          }`}
-                        >
-                          {formatBaht(tx.amount)}
-                        </span>
-
-                        <select
-                          value={tx.category}
-                          onChange={(e) =>
-                            void handleUpdateTransaction(tx.id, {
-                              category: e.target.value,
-                            })
-                          }
-                          className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:border-emerald-500 focus:outline-none"
-                        >
-                          {SLIP_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleUpdateTransaction(tx.id, {
-                              transaction_type: isDeposit
-                                ? "friend_expense"
-                                : "deposit_to_me",
-                            })
-                          }
-                          title="สลับประเภท เงินฝากคุณ / รายจ่ายเพื่อน"
-                          className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800"
-                        >
-                          สลับประเภท
-                        </button>
-
-                        {tx.slip_image_url && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTx(tx)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800"
+                      {/* Right Amount & Indicator */}
+                      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                        <div className="text-right">
+                          <div
+                            className={`text-sm font-bold sm:text-base ${
+                              isDeposit ? "text-emerald-600" : "text-amber-600"
+                            }`}
                           >
-                            <Eye className="h-3.5 w-3.5" />
-                            สลิป
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTransaction(tx.id)}
-                          className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-500/40 hover:text-rose-400"
-                          title="ลบรายการ"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                            {isDeposit ? "+" : "-"}
+                            {formatBaht(tx.amount)}
+                          </div>
+                          {tx.slip_image_url && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-zinc-400 group-hover:text-sky-600">
+                              <ImageIcon className="h-3 w-3" />
+                              ดูสลิป
+                            </span>
+                          )}
+                        </div>
+                        <ChevronRight className="h-4 w-4 text-zinc-300 transition group-hover:translate-x-0.5 group-hover:text-zinc-500" />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             )}
           </section>
         </div>
+      </main>
+
+      {/* Mobile Floating Action Button */}
+      <div className="fixed right-4 bottom-5 z-40 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setShowMobileUpload(true)}
+          className="flex items-center gap-2 rounded-full bg-zinc-900 px-5 py-3.5 text-sm font-bold text-white shadow-xl shadow-zinc-900/25 transition hover:bg-zinc-800 active:scale-95"
+        >
+          <Camera className="h-4 w-4 text-lime-400" />
+          สแกน / เพิ่มสลิป
+        </button>
       </div>
 
-      {/* Slip Image Modal */}
-      {selectedTx && (
+      {/* Mobile Upload Bottom Sheet */}
+      {showMobileUpload && (
         <div
-          onClick={() => setSelectedTx(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setShowMobileUpload(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/45 backdrop-blur-xs lg:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-2xl border border-zinc-800 bg-zinc-900 p-5"
+            className="max-h-[90vh] w-full overflow-y-auto rounded-t-3xl border border-zinc-200 bg-white p-5 shadow-2xl"
           >
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">
-                รายละเอียดสลิป — {formatBaht(selectedTx.amount)}
-              </h3>
+            <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-zinc-200" />
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setSelectedTx(null)}
-                className="text-zinc-400 hover:text-white"
+                onClick={() => setShowMobileUpload(false)}
+                aria-label="ปิดหน้าต่างอัปโหลด"
+                className="absolute top-0 right-0 flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 text-zinc-500 hover:bg-zinc-200"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                {selectedTx.slip_image_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={selectedTx.slip_image_url}
-                    alt="Slip"
-                    className="max-h-80 rounded-lg object-contain"
-                  />
-                ) : (
-                  <p className="text-xs text-zinc-500">ไม่มีรูปสลิป</p>
-                )}
-              </div>
-
-              <dl className="space-y-2.5 text-sm">
-                <div>
-                  <dt className="text-xs text-zinc-500">ประเภท / หมวดหมู่</dt>
-                  <dd className="font-medium text-white">
-                    {selectedTx.transaction_type === "deposit_to_me"
-                      ? "เงินฝากคุณ"
-                      : "รายจ่ายเพื่อน"}{" "}
-                    · {selectedTx.category}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">วันที่ / เวลา</dt>
-                  <dd className="text-zinc-200">
-                    {selectedTx.tx_date ?? "-"}{" "}
-                    {selectedTx.tx_time ? `(${selectedTx.tx_time})` : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">ผู้โอน</dt>
-                  <dd className="text-zinc-200">
-                    {selectedTx.sender_name ?? "-"}{" "}
-                    {selectedTx.sender_bank ? `(${selectedTx.sender_bank})` : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">ผู้รับ</dt>
-                  <dd className="text-zinc-200">
-                    {selectedTx.receiver_name ?? "-"}
-                  </dd>
-                  <dd className="text-xs text-zinc-400">
-                    {[selectedTx.receiver_bank, selectedTx.receiver_account]
-                      .filter(Boolean)
-                      .join(" · ") || "-"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">บันทึกช่วยจำ / แคปชั่น</dt>
-                  <dd className="text-zinc-200">
-                    {selectedTx.memo || selectedTx.caption || "-"}
-                  </dd>
-                </div>
-                {selectedTx.matched_by && (
-                  <div className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-300">
-                    {selectedTx.matched_by}
-                  </div>
-                )}
-              </dl>
+              <SlipUploadPanel
+                file={file}
+                previewUrl={previewUrl}
+                caption={caption}
+                isUploading={isUploading}
+                uploadError={uploadError}
+                onSelectFile={handleSelectFile}
+                onCaptionChange={setCaption}
+                onSubmit={() => void handleUploadAndSave()}
+              />
             </div>
           </div>
         </div>
       )}
+
+      {/* Accounts Modal */}
+      <AccountsModal
+        open={showAccounts}
+        accounts={accounts}
+        onClose={() => setShowAccounts(false)}
+        onAddAccount={handleAddAccount}
+        onDeleteAccount={handleDeleteAccount}
+      />
+
+      {/* Transaction Detail Modal / Bottom Sheet */}
+      <TransactionDetailModal
+        key={selectedTx?.id ?? "empty"}
+        transaction={selectedTx}
+        formatBaht={formatBaht}
+        onClose={() => setSelectedTx(null)}
+        onUpdate={handleUpdateTransaction}
+        onDelete={handleDeleteTransaction}
+      />
     </div>
   );
 }
