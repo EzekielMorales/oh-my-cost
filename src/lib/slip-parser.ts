@@ -80,6 +80,7 @@ export async function parseSlipWithGemini(params: {
   imageBase64: string;
   mimeType: string;
   caption?: string;
+  knownNames?: string[];
 }): Promise<ParsedSlip> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -88,9 +89,20 @@ export async function parseSlipWithGemini(params: {
 
   const ai = new GoogleGenAI({ apiKey });
 
-  const promptText = params.caption?.trim()
-    ? `อ่านข้อมูลจากสลิปโอนเงินนี้ให้หน่อย แคปชั่นที่แนบมาคือ: "${params.caption.trim()}"`
-    : "อ่านข้อมูลจากสลิปโอนเงินนี้และจัดหมวดหมู่ให้หน่อย";
+  const hints: string[] = [];
+  if (params.caption?.trim()) {
+    hints.push(`แคปชั่นที่แนบมา: "${params.caption.trim()}"`);
+  }
+  if (params.knownNames && params.knownNames.length > 0) {
+    hints.push(
+      `หมายเหตุตัวสะกดชื่อเจ้าของบัญชีในระบบ (หากชื่อบนสลิปคล้ายคลึงแต่ฟอนต์ไม่ชัด ให้ยึดตัวสะกดนี้): ${params.knownNames.join(", ")}`,
+    );
+  }
+
+  const promptText =
+    hints.length > 0
+      ? `อ่านข้อมูลจากสลิปโอนเงินนี้และจัดหมวดหมู่ให้หน่อย\n${hints.join("\n")}`
+      : "อ่านข้อมูลจากสลิปโอนเงินนี้และจัดหมวดหมู่ให้หน่อย";
 
   let lastError: unknown;
 
