@@ -279,6 +279,10 @@ export function buildSlipFlexMessage(
   }
 
   const baseUrl = getPublicBaseUrl();
+  const mascotPath = isDeposit
+    ? "/images/line-mascot-deposit.png"
+    : "/images/line-mascot-expense.png";
+
   const headerContents: Record<string, unknown>[] = [
     {
       type: "box",
@@ -286,6 +290,7 @@ export function buildSlipFlexMessage(
       alignItems: "center",
       spacing: "sm",
       flex: 1,
+      paddingBottom: "12px",
       contents: [
         {
           type: "text",
@@ -322,9 +327,12 @@ export function buildSlipFlexMessage(
   if (baseUrl) {
     headerContents.push({
       type: "image",
-      url: `${baseUrl}/images/mascot.png`,
-      size: "xxs",
+      url: `${baseUrl}${mascotPath}`,
+      size: "sm",
+      aspectRatio: "4:3",
       aspectMode: "fit",
+      align: "end",
+      gravity: "bottom",
       flex: 0,
     });
   }
@@ -379,9 +387,12 @@ export function buildSlipFlexMessage(
       header: {
         type: "box",
         layout: "horizontal",
-        alignItems: "center",
+        alignItems: "flex-end",
         backgroundColor: "#E9FBE5",
-        paddingAll: "14px",
+        paddingTop: "12px",
+        paddingBottom: "0px",
+        paddingStart: "14px",
+        paddingEnd: "8px",
         contents: headerContents,
       },
       body: {
