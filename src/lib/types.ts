@@ -14,6 +14,7 @@ export const SLIP_CATEGORIES = [
 export type SlipCategory = (typeof SLIP_CATEGORIES)[number];
 
 export interface ParsedSlip {
+  is_slip: boolean;
   date: string | null;
   time: string | null;
   amount: number | null;

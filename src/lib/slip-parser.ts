@@ -6,6 +6,11 @@ const SLIP_PARSER_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"] as con
 const SLIP_RESPONSE_SCHEMA = {
   type: "object",
   properties: {
+    is_slip: {
+      type: "boolean",
+      description:
+        "True ONLY if the image is a genuine single bank transfer slip, PromptPay slip, e-wallet payment slip, or payment receipt. False for dashboards, transaction lists, chat screenshots, photos, or non-slip images.",
+    },
     date: {
       type: ["string", "null"],
       description: "Transfer date in YYYY-MM-DD format (Gregorian calendar, convert Thai Buddhist year 25xx to 20xx if shown).",
@@ -53,6 +58,7 @@ const SLIP_RESPONSE_SCHEMA = {
     },
   },
   required: [
+    "is_slip",
     "date",
     "time",
     "amount",
@@ -69,12 +75,15 @@ const SLIP_RESPONSE_SCHEMA = {
 } as const;
 
 const SYSTEM_INSTRUCTION = `You are a precise Thai bank transfer slip parser for a personal accounting assistant named "Oh My Cost".
-Extract the transaction details from the uploaded Thai bank / PromptPay / e-wallet slip image.
+First, determine whether the image is genuinely a single payment/transfer slip or receipt (is_slip).
 Rules:
-- Convert Thai Buddhist Era years (e.g. 2569 -> 2026) into Gregorian YYYY-MM-DD.
-- Keep Thai/English names and masked account numbers accurate to what is visible on the slip.
-- If the user also provides a caption (e.g. "ค่าข้าว"), use it together with the receiver name and memo to choose the best suggested_category.
-- If the image is not a financial slip or is unreadable, set numeric/text fields to null and explain briefly in confidence_note.`;
+- Set is_slip = true ONLY for an actual single bank transfer slip, PromptPay slip, e-wallet slip, or store receipt.
+- Set is_slip = false for general photos, memes, chat screenshots, spreadsheets, or app/website dashboards and transaction summary screens (including screenshots of "Oh My Cost" itself), even if they contain numbers, dates, or names.
+- If is_slip = false, set date, time, amount, sender_name, sender_bank, receiver_name, receiver_account, receiver_bank, and memo to null, and explain briefly in Thai in confidence_note.
+- If is_slip = true:
+  - Convert Thai Buddhist Era years (e.g. 2569 -> 2026) into Gregorian YYYY-MM-DD.
+  - Keep Thai/English names and masked account numbers accurate to what is visible on the slip.
+  - If the user also provides a caption (e.g. "ค่าข้าว"), use it together with the receiver name and memo to choose the best suggested_category.`;
 
 export async function parseSlipWithGemini(params: {
   imageBase64: string;

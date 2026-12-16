@@ -54,11 +54,11 @@ export function computeTransactionSummary(
 }
 
 export function isValidParsedSlip(parsed: ParsedSlip): boolean {
+  if (!parsed.is_slip) return false;
   return Boolean(
-    parsed.amount !== null ||
-      parsed.sender_name ||
-      parsed.receiver_name ||
-      parsed.date,
+    parsed.amount !== null &&
+      parsed.amount > 0 &&
+      (parsed.sender_name || parsed.receiver_name || parsed.date),
   );
 }
 
