@@ -1,6 +1,7 @@
 import { classifySlip } from "@/lib/account-matcher";
 import { parseSlipWithGemini } from "@/lib/slip-parser";
 import {
+  deleteSlipImage,
   getAccountProfile,
   getSupabaseAdmin,
   uploadSlipImage,
@@ -60,6 +61,65 @@ export function isValidParsedSlip(parsed: ParsedSlip): boolean {
       parsed.amount > 0 &&
       (parsed.sender_name || parsed.receiver_name || parsed.date),
   );
+}
+
+function normalizePartyName(name: string | null | undefined): string {
+  return (name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export async function findDuplicateTransaction(
+  parsed: ParsedSlip,
+): Promise<TransactionRow | null> {
+  if (!parsed.date || parsed.amount === null) {
+    return null;
+  }
+
+  const supabase = getSupabaseAdmin();
+  let query = supabase
+    .from("transactions")
+    .select("*")
+    .eq("tx_date", parsed.date)
+    .eq("amount", parsed.amount);
+
+  if (parsed.time) {
+    query = query.eq("tx_time", parsed.time);
+  }
+
+  const { data, error } = await query.limit(5);
+  if (error || !data || data.length === 0) {
+    return null;
+  }
+
+  const parsedReceiver = normalizePartyName(parsed.receiver_name);
+  const parsedSender = normalizePartyName(parsed.sender_name);
+
+  for (const raw of data) {
+    const row = {
+      ...raw,
+      amount: Number(raw.amount) || 0,
+    } as TransactionRow;
+
+    const rowReceiver = normalizePartyName(row.receiver_name);
+    const rowSender = normalizePartyName(row.sender_name);
+
+    const receiverMatches =
+      Boolean(parsedReceiver && rowReceiver) &&
+      (parsedReceiver === rowReceiver ||
+        parsedReceiver.includes(rowReceiver) ||
+        rowReceiver.includes(parsedReceiver));
+
+    const senderMatches =
+      Boolean(parsedSender && rowSender) &&
+      (parsedSender === rowSender ||
+        parsedSender.includes(rowSender) ||
+        rowSender.includes(parsedSender));
+
+    if (receiverMatches || senderMatches || (!parsedReceiver && !parsedSender)) {
+      return row;
+    }
+  }
+
+  return null;
 }
 
 async function insertTransactionRow(params: {
@@ -128,6 +188,22 @@ export async function processAndSaveSlip(params: {
     uploadSlipImage({ buffer: params.buffer, mimeType }),
   ]);
 
+  if (!isValidParsedSlip(parsed)) {
+    await deleteSlipImage(uploaded.path);
+    throw new Error(
+      parsed.confidence_note ||
+        "รูปนี้ไม่น่าจะใช่สลิปโอนเงินนะครับ กรุณาตรวจสอบรูปอีกครั้ง",
+    );
+  }
+
+  const duplicate = await findDuplicateTransaction(parsed);
+  if (duplicate) {
+    await deleteSlipImage(uploaded.path);
+    throw new Error(
+      `สลิปนี้เคยบันทึกเข้าระบบไปแล้ว (${duplicate.tx_date ?? "-"} ${duplicate.tx_time ?? ""} · ฿${duplicate.amount.toFixed(2)})`,
+    );
+  }
+
   const classification = classifySlip(parsed, profile);
   const transaction = await insertTransactionRow({
     parsed,
@@ -153,6 +229,7 @@ export async function processLineSlip(params: {
   | {
       saved: false;
       parsed: ParsedSlip;
+      duplicate?: TransactionRow;
     }
 > {
   const mimeType = normalizeSlipMimeType(params.mimeType);
@@ -166,6 +243,11 @@ export async function processLineSlip(params: {
 
   if (!isValidParsedSlip(parsed)) {
     return { saved: false, parsed };
+  }
+
+  const duplicate = await findDuplicateTransaction(parsed);
+  if (duplicate) {
+    return { saved: false, parsed, duplicate };
   }
 
   const uploaded = await uploadSlipImage({ buffer: params.buffer, mimeType });

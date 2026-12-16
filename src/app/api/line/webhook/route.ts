@@ -55,6 +55,23 @@ async function handleImageEvent(event: LineWebhookEvent): Promise<void> {
   if (!event.replyToken) return;
 
   if (!result.saved) {
+    if (result.duplicate) {
+      const dup = result.duplicate;
+      const dateTime = [dup.tx_date, dup.tx_time].filter(Boolean).join(" ");
+      await replyLineMessage(event.replyToken, [
+        {
+          type: "text",
+          text: [
+            "⚠️ สลิปนี้เคยบันทึกเข้าระบบไปแล้วครับ (ไม่ได้บวกยอดซ้ำ)",
+            `• ยอด: ฿${dup.amount.toFixed(2)}`,
+            `• วันเวลา: ${dateTime || "-"}`,
+            `• ผู้รับ: ${dup.receiver_name ?? "-"}`,
+          ].join("\n"),
+        },
+      ]);
+      return;
+    }
+
     const note =
       result.parsed.confidence_note ||
       "รูปนี้ไม่น่าจะใช่สลิปโอนเงินนะครับ ลองส่งรูปสลิปใหม่อีกครั้งได้เลย";
