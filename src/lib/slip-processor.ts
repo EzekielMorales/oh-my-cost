@@ -1,0 +1,181 @@
+import { classifySlip } from "@/lib/account-matcher";
+import { parseSlipWithGemini } from "@/lib/slip-parser";
+import {
+  getAccountProfile,
+  getSupabaseAdmin,
+  uploadSlipImage,
+} from "@/lib/supabase-admin";
+import type {
+  ClassificationResult,
+  DashboardSummary,
+  ParsedSlip,
+  TransactionRow,
+} from "@/lib/types";
+
+export const MAX_SLIP_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export const ALLOWED_SLIP_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+export function normalizeSlipMimeType(mimeType: string): string {
+  return mimeType === "image/jpg" ? "image/jpeg" : mimeType;
+}
+
+export function computeTransactionSummary(
+  rows: Pick<TransactionRow, "amount" | "transaction_type">[],
+): DashboardSummary {
+  let totalDeposit = 0;
+  let totalExpense = 0;
+  let depositCount = 0;
+  let expenseCount = 0;
+
+  for (const row of rows) {
+    const amount = Number(row.amount) || 0;
+    if (row.transaction_type === "deposit_to_me") {
+      totalDeposit += amount;
+      depositCount += 1;
+    } else {
+      totalExpense += amount;
+      expenseCount += 1;
+    }
+  }
+
+  return {
+    totalDeposit,
+    totalExpense,
+    netBalance: totalDeposit - totalExpense,
+    depositCount,
+    expenseCount,
+  };
+}
+
+export function isValidParsedSlip(parsed: ParsedSlip): boolean {
+  return Boolean(
+    parsed.amount !== null ||
+      parsed.sender_name ||
+      parsed.receiver_name ||
+      parsed.date,
+  );
+}
+
+async function insertTransactionRow(params: {
+  parsed: ParsedSlip;
+  classification: ClassificationResult;
+  uploaded: { path: string; publicUrl: string };
+  caption?: string;
+  source: "web" | "line";
+}): Promise<TransactionRow> {
+  const { parsed, classification, uploaded, caption, source } = params;
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("transactions")
+    .insert({
+      tx_date: parsed.date,
+      tx_time: parsed.time,
+      amount: parsed.amount ?? 0,
+      transaction_type: classification.transactionType,
+      category: parsed.suggested_category,
+      sender_name: parsed.sender_name,
+      sender_bank: parsed.sender_bank,
+      receiver_name: parsed.receiver_name,
+      receiver_account: parsed.receiver_account,
+      receiver_bank: parsed.receiver_bank,
+      memo: parsed.memo,
+      caption: caption ?? null,
+      confidence_note: parsed.confidence_note,
+      matched_by: classification.matchedBy,
+      slip_image_path: uploaded.path,
+      slip_image_url: uploaded.publicUrl,
+      source,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    throw new Error(`บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ: ${error.message}`);
+  }
+
+  return {
+    ...data,
+    amount: Number(data.amount) || 0,
+  } as TransactionRow;
+}
+
+export async function processAndSaveSlip(params: {
+  buffer: Buffer;
+  mimeType: string;
+  caption?: string;
+  source: "web" | "line";
+}): Promise<{
+  transaction: TransactionRow;
+  parsed: ParsedSlip;
+  classification: ClassificationResult;
+}> {
+  const mimeType = normalizeSlipMimeType(params.mimeType);
+  const profile = await getAccountProfile();
+
+  const [parsed, uploaded] = await Promise.all([
+    parseSlipWithGemini({
+      imageBase64: params.buffer.toString("base64"),
+      mimeType,
+      caption: params.caption,
+      knownNames: profile.names,
+    }),
+    uploadSlipImage({ buffer: params.buffer, mimeType }),
+  ]);
+
+  const classification = classifySlip(parsed, profile);
+  const transaction = await insertTransactionRow({
+    parsed,
+    classification,
+    uploaded,
+    caption: params.caption,
+    source: params.source,
+  });
+
+  return { transaction, parsed, classification };
+}
+
+export async function processLineSlip(params: {
+  buffer: Buffer;
+  mimeType: string;
+}): Promise<
+  | {
+      saved: true;
+      transaction: TransactionRow;
+      parsed: ParsedSlip;
+      classification: ClassificationResult;
+    }
+  | {
+      saved: false;
+      parsed: ParsedSlip;
+    }
+> {
+  const mimeType = normalizeSlipMimeType(params.mimeType);
+  const profile = await getAccountProfile();
+
+  const parsed = await parseSlipWithGemini({
+    imageBase64: params.buffer.toString("base64"),
+    mimeType,
+    knownNames: profile.names,
+  });
+
+  if (!isValidParsedSlip(parsed)) {
+    return { saved: false, parsed };
+  }
+
+  const uploaded = await uploadSlipImage({ buffer: params.buffer, mimeType });
+  const classification = classifySlip(parsed, profile);
+  const transaction = await insertTransactionRow({
+    parsed,
+    classification,
+    uploaded,
+    source: "line",
+  });
+
+  return { saved: true, transaction, parsed, classification };
+}

@@ -1,46 +1,12 @@
 import { NextResponse } from "next/server";
-import { classifySlip } from "@/lib/account-matcher";
-import { parseSlipWithGemini } from "@/lib/slip-parser";
 import {
-  getAccountProfile,
-  getSupabaseAdmin,
-  uploadSlipImage,
-} from "@/lib/supabase-admin";
-import type { DashboardSummary, TransactionRow } from "@/lib/types";
-
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-]);
-
-function computeSummary(rows: TransactionRow[]): DashboardSummary {
-  let totalDeposit = 0;
-  let totalExpense = 0;
-  let depositCount = 0;
-  let expenseCount = 0;
-
-  for (const row of rows) {
-    const amount = Number(row.amount) || 0;
-    if (row.transaction_type === "deposit_to_me") {
-      totalDeposit += amount;
-      depositCount += 1;
-    } else {
-      totalExpense += amount;
-      expenseCount += 1;
-    }
-  }
-
-  return {
-    totalDeposit,
-    totalExpense,
-    netBalance: totalDeposit - totalExpense,
-    depositCount,
-    expenseCount,
-  };
-}
+  ALLOWED_SLIP_MIME_TYPES,
+  computeTransactionSummary,
+  MAX_SLIP_FILE_SIZE_BYTES,
+  processAndSaveSlip,
+} from "@/lib/slip-processor";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import type { TransactionRow } from "@/lib/types";
 
 export async function GET() {
   try {
@@ -62,7 +28,7 @@ export async function GET() {
 
     return NextResponse.json({
       transactions,
-      summary: computeSummary(transactions),
+      summary: computeTransactionSummary(transactions),
     });
   } catch (error) {
     const message =
@@ -83,14 +49,14 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!ALLOWED_MIME_TYPES.has(fileEntry.type)) {
+    if (!ALLOWED_SLIP_MIME_TYPES.has(fileEntry.type)) {
       return NextResponse.json(
         { error: "รองรับเฉพาะไฟล์รูปภาพ PNG, JPG, หรือ WEBP เท่านั้น" },
         { status: 400 },
       );
     }
 
-    if (fileEntry.size > MAX_FILE_SIZE_BYTES) {
+    if (fileEntry.size > MAX_SLIP_FILE_SIZE_BYTES) {
       return NextResponse.json(
         { error: "ขนาดไฟล์รูปต้องไม่เกิน 10 MB" },
         { status: 400 },
@@ -105,56 +71,13 @@ export async function POST(request: Request) {
 
     const arrayBuffer = await fileEntry.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    const mimeType =
-      fileEntry.type === "image/jpg" ? "image/jpeg" : fileEntry.type;
 
-    const profile = await getAccountProfile();
-
-    const [parsed, uploaded] = await Promise.all([
-      parseSlipWithGemini({
-        imageBase64: buffer.toString("base64"),
-        mimeType,
-        caption,
-        knownNames: profile.names,
-      }),
-      uploadSlipImage({ buffer, mimeType }),
-    ]);
-
-    const classification = classifySlip(parsed, profile);
-
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase
-      .from("transactions")
-      .insert({
-        tx_date: parsed.date,
-        tx_time: parsed.time,
-        amount: parsed.amount ?? 0,
-        transaction_type: classification.transactionType,
-        category: parsed.suggested_category,
-        sender_name: parsed.sender_name,
-        sender_bank: parsed.sender_bank,
-        receiver_name: parsed.receiver_name,
-        receiver_account: parsed.receiver_account,
-        receiver_bank: parsed.receiver_bank,
-        memo: parsed.memo,
-        caption: caption ?? null,
-        confidence_note: parsed.confidence_note,
-        matched_by: classification.matchedBy,
-        slip_image_path: uploaded.path,
-        slip_image_url: uploaded.publicUrl,
-        source: "web",
-      })
-      .select()
-      .single();
-
-    if (error) {
-      throw new Error(`บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ: ${error.message}`);
-    }
-
-    const transaction = {
-      ...data,
-      amount: Number(data.amount) || 0,
-    } as TransactionRow;
+    const { transaction } = await processAndSaveSlip({
+      buffer,
+      mimeType: fileEntry.type,
+      caption,
+      source: "web",
+    });
 
     return NextResponse.json({ transaction }, { status: 201 });
   } catch (error) {

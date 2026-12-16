@@ -689,6 +689,11 @@ export function Dashboard() {
                           >
                             {isDeposit ? "เงินฝากคุณ" : "รายจ่ายเพื่อน"}
                           </span>
+                          {tx.source === "line" && (
+                            <span className="inline-flex items-center rounded-full bg-green-500/15 px-2 py-0.5 text-[10px] font-semibold text-green-300">
+                              LINE
+                            </span>
+                          )}
                           <span className="text-xs text-zinc-400">
                             {tx.tx_date ?? "-"}{" "}
                             {tx.tx_time ? `(${tx.tx_time})` : ""}
