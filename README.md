@@ -1,4 +1,7 @@
-# Oh My Cost
+<h1>
+  <img src="public/images/mascot.png" width="40" align="absmiddle" alt="Oh My Cost" />
+  Oh My Cost
+</h1>
 
 เลขาส่วนตัวอ่านสลิปโอนเงินด้วย **Gemini AI** พร้อมแยก **เงินฝากคุณ (`deposit_to_me`)** และ **รายจ่ายเพื่อน (`friend_expense`)** อัตโนมัติ เชื่อมต่อ **LINE OA** และจัดการรายการผ่าน **Dashboard** ที่ออกแบบให้ใช้งานง่ายทั้งบนมือถือและเดสก์ท็อป
 
