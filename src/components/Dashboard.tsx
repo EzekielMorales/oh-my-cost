@@ -10,6 +10,7 @@ import {
 import {
   Camera,
   ChevronRight,
+  Download,
   HeartPulse,
   Image as ImageIcon,
   Loader2,
@@ -84,6 +85,14 @@ function getTodayParts(): { year: string; month: string; day: string } {
     month: String(now.getMonth() + 1).padStart(2, "0"),
     day: String(now.getDate()).padStart(2, "0"),
   };
+}
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = value === null || value === undefined ? "" : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
 }
 
 function getCategoryStyle(category: string) {
@@ -358,7 +367,7 @@ export function Dashboard() {
   }
 
   const availableYears = useMemo(() => {
-    const years = new Set<string>([String(new Date().getFullYear())]);
+    const years = new Set<string>();
     for (const tx of transactions) {
       const { year } = getTransactionDateParts(tx);
       if (year) years.add(year);
@@ -448,6 +457,69 @@ export function Dashboard() {
     totalFlow > 0
       ? Math.round((displaySummary.totalDeposit / totalFlow) * 100)
       : 50;
+
+  function handleExportCsv() {
+    if (filteredTransactions.length === 0) return;
+
+    const headers = [
+      "วันที่",
+      "เวลา",
+      "ประเภท",
+      "หมวดหมู่",
+      "จำนวนเงิน (บาท)",
+      "ผู้โอน",
+      "ธนาคารผู้โอน",
+      "ผู้รับ",
+      "เลขบัญชีผู้รับ",
+      "ธนาคารผู้รับ",
+      "แคปชั่น",
+      "บันทึกช่วยจำ",
+      "ช่องทาง",
+      "ลิงก์สลิป",
+    ];
+
+    const rows = filteredTransactions.map((tx) => [
+      tx.tx_date ?? "",
+      tx.tx_time ?? "",
+      tx.transaction_type === "deposit_to_me" ? "เงินฝากคุณ" : "รายจ่ายเพื่อน",
+      tx.category,
+      tx.amount.toFixed(2),
+      tx.sender_name ?? "",
+      tx.sender_bank ?? "",
+      tx.receiver_name ?? "",
+      tx.receiver_account ? `="${tx.receiver_account.replace(/"/g, '""')}"` : "",
+      tx.receiver_bank ?? "",
+      tx.caption ?? "",
+      tx.memo ?? "",
+      tx.source,
+      tx.slip_image_url ?? "",
+    ]);
+
+    const csvContent =
+      "\uFEFF" +
+      [headers, ...rows]
+        .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))
+        .join("\r\n");
+
+    const dateTag = [
+      yearFilter !== "all" ? yearFilter : null,
+      monthFilter !== "all" ? monthFilter : null,
+      dayFilter !== "all" ? dayFilter : null,
+    ]
+      .filter(Boolean)
+      .join("-");
+
+    const fileName = `oh-my-cost-${dateTag || "all"}.csv`;
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div
@@ -706,10 +778,22 @@ export function Dashboard() {
             {/* Filter Header */}
             <div className="mb-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900">
-                  <DoodleClockIcon className="h-6 w-6" />
-                  รายการสลิปล่าสุด
-                </h2>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900">
+                    <DoodleClockIcon className="h-6 w-6" />
+                    รายการสลิปล่าสุด
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={filteredTransactions.length === 0}
+                    onClick={handleExportCsv}
+                    title="ส่งออกรายการที่กรองอยู่เป็นไฟล์ CSV (เปิดใน Excel ได้)"
+                    className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-zinc-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
 
                 {/* Segmented Pill Tabs */}
                 <div className="flex w-full rounded-2xl bg-zinc-100 p-1 sm:w-auto">
